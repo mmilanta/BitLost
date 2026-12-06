@@ -1,0 +1,52 @@
+name: Build BitLost for iPhone
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Check out BitLost
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build for physical iPhone
+        run: |
+          xcodebuild -version
+          xcodebuild \
+            -project bitLost/bitLost.xcodeproj \
+            -scheme bitLost \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/bitlost-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/bitlost-build/Build/Products/Release-iphoneos/bitLost.app"
+          payload="$RUNNER_TEMP/bitlost-package/Payload"
+          ipa="$RUNNER_TEMP/BitLost.ipa"
+
+          executable="$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          lipo -verify_arch arm64 "$app/$executable"
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+
+          mkdir -p "$payload"
+          ditto "$app" "$payload/bitLost.app"
+          ditto -c -k --norsrc --keepParent "$payload" "$ipa"
+          unzip -tq "$ipa"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: BitLost-iPhone
+          path: ${{ runner.temp }}/BitLost.ipa
+          if-no-files-found: error
+          compression-level: 0
